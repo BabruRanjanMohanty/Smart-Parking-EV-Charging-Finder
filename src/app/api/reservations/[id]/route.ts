@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculatePricing } from "@/lib/pricing";
 import { readDatabase, writeDatabase } from "@/lib/store";
+import { Reservation } from "@/types";
 
 export async function PATCH(
   request: NextRequest,
@@ -9,13 +10,33 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = await request.json();
-    const { action, extraHours } = body as {
+    const {
+      action,
+      extraHours,
+      reservation: clientReservation,
+      walletBalance: clientWalletBalance,
+    } = body as {
       action: "check_in" | "extend" | "cancel" | "complete";
       extraHours?: number;
+      reservation?: Reservation;
+      walletBalance?: number;
     };
 
     const db = readDatabase();
-    const reservation = db.reservations.find((r) => r.id === id);
+    if (
+      typeof clientWalletBalance === "number" &&
+      !Number.isNaN(clientWalletBalance) &&
+      (process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV))
+    ) {
+      db.walletBalance = Math.max(0, Math.round(clientWalletBalance));
+    }
+
+    let reservation = db.reservations.find((r) => r.id === id);
+    if (!reservation && clientReservation && clientReservation.id === id) {
+      reservation = structuredClone(clientReservation);
+      db.reservations.unshift(reservation);
+    }
+
     if (!reservation) {
       return NextResponse.json(
         { error: "Reservation not found" },

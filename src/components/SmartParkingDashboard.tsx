@@ -43,6 +43,47 @@ const DEFAULT_FILTERS: FilterState = {
   durationHours: 2,
 };
 
+const STORAGE_KEY = "voltpark_client_state_v1";
+
+function applyClientBookingsToStations(
+  list: Station[],
+  activeReservations: Reservation[]
+): Station[] {
+  const activeByStation = new Map<string, Reservation[]>();
+  for (const r of activeReservations) {
+    if (r.status === "confirmed" || r.status === "checked_in") {
+      const arr = activeByStation.get(r.stationId) ?? [];
+      arr.push(r);
+      activeByStation.set(r.stationId, arr);
+    }
+  }
+  if (activeByStation.size === 0) return list;
+
+  return list.map((st) => {
+    const resList = activeByStation.get(st.id);
+    if (!resList) return st;
+    let parkDelta = 0;
+    let evDelta = 0;
+    const bays = st.bays.map((b) => {
+      const match = resList.find((r) => r.bayId === b.id);
+      if (!match) return b;
+      const targetStatus =
+        match.status === "checked_in" ? "occupied" : "reserved";
+      if (b.status === "available") {
+        parkDelta += 1;
+        if (b.isEV) evDelta += 1;
+      }
+      return { ...b, status: targetStatus as typeof b.status };
+    });
+    return {
+      ...st,
+      bays,
+      availableParkingSpots: Math.max(0, st.availableParkingSpots - parkDelta),
+      availableChargers: Math.max(0, st.availableChargers - evDelta),
+    };
+  });
+}
+
 export default function SmartParkingDashboard({
   initialStations,
   initialReservations,
@@ -56,6 +97,7 @@ export default function SmartParkingDashboard({
     useState<PaymentTransaction[]>(initialTransactions);
   const [walletBalance, setWalletBalance] =
     useState<number>(initialWalletBalance);
+  const [hydrated, setHydrated] = useState(false);
 
   const [userLocation, setUserLocation] = useState(DEFAULT_USER_LOCATION);
   const [isLocating, setIsLocating] = useState(false);
@@ -74,8 +116,51 @@ export default function SmartParkingDashboard({
   const [checkoutReservation, setCheckoutReservation] =
     useState<Reservation | null>(null);
 
+  // Restore saved bookings, receipts, and wallet balance across reloads/serverless lambdas
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          reservations?: Reservation[];
+          transactions?: PaymentTransaction[];
+          walletBalance?: number;
+        };
+        if (Array.isArray(saved.reservations)) {
+          setReservations(saved.reservations);
+        }
+        if (Array.isArray(saved.transactions)) {
+          setTransactions(saved.transactions);
+        }
+        if (typeof saved.walletBalance === "number") {
+          setWalletBalance(saved.walletBalance);
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ reservations, transactions, walletBalance })
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [hydrated, reservations, transactions, walletBalance]);
+
   const fetchStations = useCallback(
-    async (activeFilters: FilterState, loc: { lat: number; lng: number }) => {
+    async (
+      activeFilters: FilterState,
+      loc: { lat: number; lng: number },
+      activeRes: Reservation[] = reservations
+    ) => {
       const params = new URLSearchParams();
       params.set("lat", String(loc.lat));
       params.set("lng", String(loc.lng));
@@ -90,10 +175,10 @@ export default function SmartParkingDashboard({
       const res = await fetch(`/api/stations?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
-        setStations(data.stations);
+        setStations(applyClientBookingsToStations(data.stations, activeRes));
       }
     },
-    []
+    [reservations]
   );
 
   // Detect browser GPS location cleanly
@@ -131,23 +216,6 @@ export default function SmartParkingDashboard({
     }, 120);
     return () => clearTimeout(t);
   }, [filters, userLocation, fetchStations]);
-
-  const refreshBookingsAndWallet = useCallback(async () => {
-    const [resBookings, resPay] = await Promise.all([
-      fetch("/api/reservations"),
-      fetch("/api/payments"),
-    ]);
-    if (resBookings.ok) {
-      const b = await resBookings.json();
-      setReservations(b.reservations);
-      setWalletBalance(b.walletBalance);
-    }
-    if (resPay.ok) {
-      const p = await resPay.json();
-      setTransactions(p.transactions);
-      setWalletBalance(p.walletBalance);
-    }
-  }, []);
 
   const loadRouteForStation = useCallback(
     async (station: Station) => {
@@ -302,9 +370,13 @@ export default function SmartParkingDashboard({
           openPaymentImmediately
         ) => {
           setDrawerStation(null);
+          const nextReservations = [
+            reservation,
+            ...reservations.filter((r) => r.id !== reservation.id),
+          ];
+          setReservations(nextReservations);
           setSelectedStation(updatedStation);
-          await fetchStations(filters, userLocation);
-          await refreshBookingsAndWallet();
+          await fetchStations(filters, userLocation, nextReservations);
 
           if (openPaymentImmediately) {
             setCheckoutReservation(reservation);
@@ -327,14 +399,34 @@ export default function SmartParkingDashboard({
         onClose={() => setModalOpen(false)}
         onOpenCheckoutFor={(res) => setCheckoutReservation(res)}
         onUpdateReservation={async (id, action, extraHours) => {
+          const targetRes = reservations.find((r) => r.id === id);
           const res = await fetch(`/api/reservations/${id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action, extraHours }),
+            body: JSON.stringify({
+              action,
+              extraHours,
+              reservation: targetRes,
+              walletBalance,
+            }),
           });
           if (res.ok) {
-            await fetchStations(filters, userLocation);
-            await refreshBookingsAndWallet();
+            const data = await res.json();
+            const nextReservations = reservations.map((r) =>
+              r.id === id ? data.reservation : r
+            );
+            setReservations(nextReservations);
+            if (typeof data.walletBalance === "number") {
+              setWalletBalance(data.walletBalance);
+            }
+            if (action === "cancel") {
+              setTransactions((prev) =>
+                prev.map((t) =>
+                  t.reservationId === id ? { ...t, status: "refunded" } : t
+                )
+              );
+            }
+            await fetchStations(filters, userLocation, nextReservations);
           }
         }}
         onPayReservation={async ({
@@ -346,24 +438,51 @@ export default function SmartParkingDashboard({
           method: PaymentMethod;
           promoCode?: string;
         }) => {
+          const targetRes =
+            reservations.find((r) => r.id === reservationId) ??
+            checkoutReservation ??
+            undefined;
           const res = await fetch("/api/payments", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ reservationId, method, promoCode }),
+            body: JSON.stringify({
+              reservationId,
+              method,
+              promoCode,
+              reservation: targetRes,
+              walletBalance,
+            }),
           });
           const data = await res.json();
           if (!res.ok) {
             return { ok: false, error: data.error ?? "Payment failed" };
           }
           setCheckoutReservation(null);
-          await refreshBookingsAndWallet();
+          if (data.reservation) {
+            setReservations((prev) =>
+              prev.some((r) => r.id === data.reservation.id)
+                ? prev.map((r) =>
+                    r.id === data.reservation.id ? data.reservation : r
+                  )
+                : [data.reservation, ...prev]
+            );
+          }
+          if (data.transaction) {
+            setTransactions((prev) => [
+              data.transaction,
+              ...prev.filter((t) => t.id !== data.transaction.id),
+            ]);
+          }
+          if (typeof data.walletBalance === "number") {
+            setWalletBalance(data.walletBalance);
+          }
           return { ok: true };
         }}
         onTopUpWallet={async (amount) => {
           const res = await fetch("/api/payments", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ topUpAmount: amount }),
+            body: JSON.stringify({ topUpAmount: amount, walletBalance }),
           });
           if (res.ok) {
             const data = await res.json();

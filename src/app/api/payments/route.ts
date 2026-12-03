@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculatePricing } from "@/lib/pricing";
 import { readDatabase, writeDatabase } from "@/lib/store";
-import { PaymentMethod, PaymentTransaction } from "@/types";
+import { PaymentMethod, PaymentTransaction, Reservation } from "@/types";
 
 export async function GET() {
   const db = readDatabase();
@@ -19,14 +19,25 @@ export async function POST(request: NextRequest) {
       method = "upi",
       promoCode,
       topUpAmount,
+      reservation: clientReservation,
+      walletBalance: clientWalletBalance,
     } = body as {
       reservationId?: string;
       method?: PaymentMethod;
       promoCode?: string;
       topUpAmount?: number;
+      reservation?: Reservation;
+      walletBalance?: number;
     };
 
     const db = readDatabase();
+    if (
+      typeof clientWalletBalance === "number" &&
+      !Number.isNaN(clientWalletBalance) &&
+      (process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV))
+    ) {
+      db.walletBalance = Math.max(0, Math.round(clientWalletBalance));
+    }
 
     if (topUpAmount && topUpAmount > 0) {
       db.walletBalance = Math.round(db.walletBalance + Number(topUpAmount));
@@ -41,7 +52,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const reservation = db.reservations.find((r) => r.id === reservationId);
+    let reservation = db.reservations.find((r) => r.id === reservationId);
+    // Support serverless cold-start / cross-lambda execution where POST /api/reservations ran on another instance
+    if (!reservation && clientReservation && clientReservation.id === reservationId) {
+      reservation = structuredClone(clientReservation);
+      db.reservations.unshift(reservation);
+    }
+
     if (!reservation) {
       return NextResponse.json(
         { error: "Reservation not found" },
