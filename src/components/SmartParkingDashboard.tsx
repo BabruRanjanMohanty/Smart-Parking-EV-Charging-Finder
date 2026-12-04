@@ -488,10 +488,12 @@ export default function SmartParkingDashboard({
           reservationId,
           method,
           promoCode,
+          cardLast4,
         }: {
           reservationId: string;
           method: PaymentMethod;
           promoCode?: string;
+          cardLast4?: string;
         }) => {
           const targetRes =
             reservations.find((r) => r.id === reservationId) ??
@@ -504,6 +506,7 @@ export default function SmartParkingDashboard({
               reservationId,
               method,
               promoCode,
+              cardLast4,
               reservation: targetRes,
               walletBalance,
             }),

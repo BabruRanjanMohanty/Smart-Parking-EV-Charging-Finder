@@ -18,6 +18,7 @@ export async function POST(request: NextRequest) {
       reservationId,
       method = "upi",
       promoCode,
+      cardLast4,
       topUpAmount,
       reservation: clientReservation,
       walletBalance: clientWalletBalance,
@@ -25,6 +26,7 @@ export async function POST(request: NextRequest) {
       reservationId?: string;
       method?: PaymentMethod;
       promoCode?: string;
+      cardLast4?: string;
       topUpAmount?: number;
       reservation?: Reservation;
       walletBalance?: number;
@@ -102,6 +104,7 @@ export async function POST(request: NextRequest) {
       method,
       promoCode: promoCode ? promoCode.trim().toUpperCase() : undefined,
       discountApplied: reservation.pricing.discount,
+      cardLast4: method === "card" ? cardLast4 ?? "4242" : undefined,
       status: "succeeded",
       createdAt: new Date().toISOString(),
     };

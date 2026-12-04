@@ -34,6 +34,7 @@ interface PaymentsAndPassesModalProps {
     reservationId: string;
     method: PaymentMethod;
     promoCode?: string;
+    cardLast4?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   onTopUpWallet: (amount: number) => Promise<void>;
   onOpenCheckoutFor: (reservation: Reservation) => void;
@@ -55,6 +56,10 @@ export default function PaymentsAndPassesModal({
   const [tab, setTab] = useState<"passes" | "checkout" | "wallet">(initialTab);
   const [method, setMethod] = useState<PaymentMethod>("upi");
   const [upiId, setUpiId] = useState("driver@okicici");
+  const [cardHolder, setCardHolder] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvv, setCardCvv] = useState("");
   const [promoCode, setPromoCode] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
@@ -70,15 +75,53 @@ export default function PaymentsAndPassesModal({
 
   if (!isOpen) return null;
 
+  function formatCardInput(value: string): string {
+    const digits = value.replace(/\D/g, "").slice(0, 16);
+    return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
+  }
+
+  function formatExpiryInput(value: string): string {
+    const digits = value.replace(/\D/g, "").slice(0, 4);
+    if (digits.length >= 3) {
+      return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    }
+    return digits;
+  }
+
   async function handleCheckoutSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!checkoutReservation) return;
-    setBusyId(checkoutReservation.id);
     setPayError(null);
+
+    if (method === "upi" && !upiId.includes("@")) {
+      setPayError("Please enter a valid UPI ID (e.g. name@okicici).");
+      return;
+    }
+
+    let cardLast4: string | undefined;
+    if (method === "card") {
+      const digits = cardNumber.replace(/\D/g, "");
+      if (digits.length < 12) {
+        setPayError("Please enter a valid 16-digit card number.");
+        return;
+      }
+      if (!/^\d{2}\/\d{2}$/.test(cardExpiry)) {
+        setPayError("Please enter expiry date in MM/YY format.");
+        return;
+      }
+      if (cardCvv.replace(/\D/g, "").length < 3) {
+        setPayError("Please enter a valid 3-digit CVV.");
+        return;
+      }
+      cardLast4 = digits.slice(-4);
+    }
+
+    setBusyId(checkoutReservation.id);
     const result = await onPayReservation({
       reservationId: checkoutReservation.id,
       method,
       promoCode: promoCode.trim() || undefined,
+      cardLast4,
     });
     setBusyId(null);
     if (!result.ok) {
@@ -316,8 +359,74 @@ export default function PaymentsAndPassesModal({
                     type="text"
                     value={upiId}
                     onChange={(e) => setUpiId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:outline-none"
+                    placeholder="driver@okicici"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
                   />
+                </div>
+              )}
+
+              {method === "card" && (
+                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      Cardholder Name
+                    </label>
+                    <input
+                      type="text"
+                      value={cardHolder}
+                      onChange={(e) => setCardHolder(e.target.value)}
+                      placeholder="Aarav Sharma"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      Card Number
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={cardNumber}
+                      onChange={(e) =>
+                        setCardNumber(formatCardInput(e.target.value))
+                      }
+                      placeholder="4532 8910 2345 6789"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        Expiry (MM/YY)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={cardExpiry}
+                        onChange={(e) =>
+                          setCardExpiry(formatExpiryInput(e.target.value))
+                        }
+                        placeholder="08/29"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        CVV
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={cardCvv}
+                        onChange={(e) =>
+                          setCardCvv(e.target.value.replace(/\D/g, "").slice(0, 4))
+                        }
+                        placeholder="•••"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -407,6 +516,7 @@ export default function PaymentsAndPassesModal({
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {tx.id} • {tx.bookingCode} • {tx.method.toUpperCase()}
+                        {tx.cardLast4 ? ` (•••• ${tx.cardLast4})` : ""}
                       </div>
                     </div>
                     <div className="flex items-center gap-3">

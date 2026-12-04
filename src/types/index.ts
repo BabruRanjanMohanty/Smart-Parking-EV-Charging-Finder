@@ -94,6 +94,7 @@ export interface PaymentTransaction {
   method: PaymentMethod;
   promoCode?: string;
   discountApplied: number;
+  cardLast4?: string;
   status: "succeeded" | "refunded";
   createdAt: string;
 }
