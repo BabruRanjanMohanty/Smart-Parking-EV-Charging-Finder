@@ -116,6 +116,15 @@ export interface NavigationRoute {
   steps: NavigationStep[];
 }
 
+export type UserRole = "user" | "admin";
+
+export interface AuthSession {
+  email: string;
+  name: string;
+  role: UserRole;
+  issuedAt: number;
+}
+
 export interface CityDatabase {
   stations: Station[];
   reservations: Reservation[];
