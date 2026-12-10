@@ -173,17 +173,7 @@ export default function LoginForm({ initialRole }: LoginFormProps) {
             </div>
           </div>
 
-          {/* Demo Credentials Helper */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-[11px] text-slate-400">
-            <div className="font-semibold text-slate-300">
-              Demo {role === "admin" ? "Admin" : "User"} Credentials:
-            </div>
-            <div className="mt-0.5 font-mono text-cyan-300">
-              {role === "admin"
-                ? "admin@voltpark.in / admin123"
-                : "driver@voltpark.in / user123 (or any email + 4+ char password)"}
-            </div>
-          </div>
+          
 
           {error && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200">

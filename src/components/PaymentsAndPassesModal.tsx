@@ -84,7 +84,7 @@ export default function PaymentsAndPassesModal({
     const digits = value.replace(/\D/g, "").slice(0, 4);
     if (digits.length >= 3) {
       return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-    }
+    } 
     return digits;
   }
 
